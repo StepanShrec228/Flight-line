@@ -15,10 +15,6 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
 
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
       - name: Checkout Project
         uses: actions/checkout@v4
@@ -29,29 +25,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK Packages
-        run: |
-          yes | sdkmanager --licenses
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Check Project
+      - name: Check Android SDK
         run: |
-          echo "Checking Android project..."
-          ls -la
-          test -f gradlew || {
-            echo "ERROR: Gradle wrapper missing!"
-            exit 1
-          }
-          test -f app/build.gradle -o -f app/build.gradle.kts || {
-            echo "ERROR: app/build.gradle missing!"
-            exit 1
-          }
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls -la "$ANDROID_HOME"
+          find "$ANDROID_HOME" -name sdkmanager -type f
 
       - name: Build APK
         run: |
