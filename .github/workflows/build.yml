@@ -1,52 +1,313 @@
-
-name: Airplane Landing 3D APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-
-permissions:
-  contents: read
-
+name: Build APK
+on: [push, workflow_dispatch]
 jobs:
-  build:
-    name: Build Android APK
+  apk:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Project
-        uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Check Android SDK
+      - name: Android project
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls -la "$ANDROID_HOME"
-          find "$ANDROID_HOME" -name sdkmanager -type f
+          mkdir -p app/src/main/java/com/sky/land app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.sky.land'
+            compileSdk 34
+            defaultConfig { applicationId 'com.sky.land'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Посади самолёт" android:hardwareAccelerated="true">
+              <activity android:name=".MainActivity" android:exported="true"
+                android:screenOrientation="sensorLandscape"
+                android:configChanges="orientation|screenSize|keyboardHidden"
+                android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/sky/land/MainActivity.java <<'EOF'
+          package com.sky.land;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          public class MainActivity extends Activity {
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              WebView w = new WebView(this);
+              w.getSettings().setJavaScriptEnabled(true);
+              w.getSettings().setDomStorageEnabled(true);
+              w.getSettings().setAllowFileAccess(true);
+              setContentView(w);
+              w.getWindow().getDecorView().setSystemUiVisibility(5894);
+              w.loadUrl("file:///android_asset/index.html");
+            }
+          }
+          EOF
+          curl -fL https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js -o app/src/main/assets/three.js
 
-      - name: Build APK
+      - name: Game
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          cat > app/src/main/assets/index.html <<'EOF'
+          <!DOCTYPE html><html><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+          <style>
+          body{margin:0;overflow:hidden;font-family:sans-serif;color:#fff;touch-action:none;user-select:none}
+          canvas{display:block}
+          .p{position:fixed;background:#0b1526cc;border:1px solid #ffffff30;border-radius:16px;padding:10px}
+          #menu{inset:4%;overflow:auto;text-align:center}
+          button{background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;border:0;border-radius:12px;padding:10px 14px;margin:4px;font-weight:bold}
+          button:disabled{opacity:.3}
+          select{padding:8px;border-radius:8px;margin:3px}
+          #hud{left:8px;top:8px;font-size:13px;white-space:pre}
+          #btns{position:fixed;right:8px;top:8px;width:230px;text-align:right}
+          #joy{position:fixed;left:30px;bottom:20px;width:130px;height:130px;border-radius:50%;background:#fff2;border:2px solid #fff6}
+          #dot{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:#fffc}
+          </style></head><body>
+          <div id="menu" class="p"></div>
+          <div id="hud" class="p"></div>
+          <div id="btns"></div>
+          <div id="joy"><div id="dot"></div></div>
+          <script src="three.js"></script>
+          <script>
+          const T=THREE,$=i=>document.getElementById(i),R=Math.random;
+          const ren=new T.WebGLRenderer({antialias:true});
+          ren.setSize(innerWidth,innerHeight);ren.setPixelRatio(Math.min(devicePixelRatio,1.5));
+          document.body.appendChild(ren.domElement);
+          const scene=new T.Scene(),cam=new T.PerspectiveCamera(70,innerWidth/innerHeight,.1,12000);
+          scene.add(cam);
+          const hemi=new T.HemisphereLight(0xcfe8ff,0x445533,.8),sun=new T.DirectionalLight(0xfff0d0,.8);
+          sun.position.set(1,2,1);scene.add(hemi,sun);
+          const M=c=>new T.MeshLambertMaterial({color:c});
+          function mesh(g,c,x,y,z,par){const m=new T.Mesh(g,c.isMaterial?c:M(c));m.position.set(x,y,z);(par||scene).add(m);return m}
+          const box=(w,h,d,c,x,y,z,p)=>mesh(new T.BoxGeometry(w,h,d),c,x,y,z,p);
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+          /* МИР */
+          const river=x=>950+Math.sin(x/260)*180;
+          const lakes=[[-420,200,170],[500,-900,230],[380,1900,150]];
+          function H(x,z){
+            if(x>1700)return -20;
+            if(Math.abs(z-river(x))<45)return -10;
+            for(const [a,b,r] of lakes)if(Math.hypot(x-a,z-b)<r)return -12;
+            const k=Math.min(1,Math.max(0,(Math.abs(x)-700)/600));
+            return k*Math.abs(Math.sin(x/230)*Math.cos(z/310)+.5*Math.sin((x+z)/120))*320;
+          }
+          const tg=new T.PlaneGeometry(8000,10000,240,300);tg.rotateX(-Math.PI/2);
+          const tp=tg.attributes.position,col=[],C=new T.Color();
+          for(let i=0;i<tp.count;i++){
+            const x=tp.getX(i),z=tp.getZ(i),h=H(x,z);tp.setY(i,h);
+            C.set(h>210?0xf4f8ff:h>100?0x77706a:h<-1?0xc2b280:0x4f8f3a).offsetHSL(0,0,R()*.05);
+            col.push(C.r,C.g,C.b);
+          }
+          tg.setAttribute('color',new T.Float32BufferAttribute(col,3));tg.computeVertexNormals();
+          scene.add(new T.Mesh(tg,new T.MeshLambertMaterial({vertexColors:true})));
+          const water=mesh(new T.PlaneGeometry(14000,14000),0x1e6fb0,0,-4,0);water.rotation.x=-Math.PI/2;
+          function many(geo,color,n,place){
+            const m=new T.InstancedMesh(geo,M(color),n),o=new T.Object3D();
+            for(let i=0;i<n;i++){
+              let p,t=0;do{p=place(i)}while((H(p[0],p[1])<0||Math.abs(p[0])<90)&&++t<30);
+              const s=p[2]||1;o.position.set(p[0],H(p[0],p[1])+(p[3]||0)*s,p[1]);
+              o.scale.set(s,s,s);o.updateMatrix();m.setMatrixAt(i,o.matrix);
+            }
+            scene.add(m);
+          }
+          const trees=[];for(let i=0;i<3500;i++)trees.push([(R()-.5)*3400,(R()-.5)*7000,.7+R()]);
+          const tr=i=>{let t=trees[i];if(H(t[0],t[1])<0||Math.abs(t[0])<90)t=trees[i]=[120+R()*200,R()*4000-1000,1];return [t[0],t[1],t[2],t===0?0:11]};
+          many(new T.ConeGeometry(5,14,7),0x1f5f2a,3500,tr);
+          many(new T.CylinderGeometry(1,1,5,5),0x5b3a1e,3500,i=>[trees[i][0],trees[i][1],trees[i][2],2]);
+          for(const [vx,vz] of [[-260,1500],[280,500],[-300,-700],[320,-1800],[-500,2500]]){
+            const hs=[];for(let i=0;i<45;i++)hs.push([vx+(R()-.5)*220,vz+(R()-.5)*220]);
+            many(new T.BoxGeometry(10,8,12),0xe8d8b8,45,i=>[...hs[i],1,4]);
+            many(new T.ConeGeometry(9,6,4),0xa8432f,45,i=>[...hs[i],1,11]);
+          }
+          for(const c of [0x8899aa,0x66788c,0xb5b0a5])for(let s=1;s<=3;s++)
+            many(new T.BoxGeometry(22,35*s,22),c,45,()=>[-280-R()*420,-1100-R()*900,1,17*s]);
+          box(60,.4,1200,0x333338,0,.2,0);
+          for(let z=-560;z<=560;z+=60){box(2,.1,25,0xffffff,0,.45,z);box(2,2,2,new T.MeshBasicMaterial({color:0xffdd44}),-32,1,z);box(2,2,2,new T.MeshBasicMaterial({color:0xffdd44}),32,1,z)}
+          for(let x=-24;x<=24;x+=8)box(4,.1,30,0xffffff,x,.45,575);
+          box(30,40,30,0xdddddd,90,20,100);box(40,10,40,0x224466,90,45,100);
+          for(let i=0;i<120;i++){const c=mesh(new T.SphereGeometry(40+R()*60,7,5),new T.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.7}),(R()-.5)*7000,500+R()*300,(R()-.5)*8000);c.scale.y=.35}
+
+          /* САМОЛЁТ И КАБИНА */
+          const plane=new T.Group();scene.add(plane);plane.rotation.order='YXZ';
+          const ext=new T.Group(),pit=new T.Group();plane.add(ext,pit);
+          const fus=mesh(new T.CylinderGeometry(2,2,20,16),0xf5f7fa,0,0,0,ext);fus.rotation.x=Math.PI/2;
+          mesh(new T.SphereGeometry(2,16,10),0x2563eb,0,0,-10,ext);
+          box(30,.4,4,0xdde3ea,0,-.5,0,ext);box(11,.3,2.5,0xdde3ea,0,.5,9,ext);box(.4,5,3,0x2563eb,0,3,9,ext);
+          for(const x of [-7,7]){const e=mesh(new T.CylinderGeometry(1,1,4,12),0x555b66,x,-1.6,-1,ext);e.rotation.x=Math.PI/2}
+          const gearG=new T.Group();ext.add(gearG);
+          for(const [x,z] of [[-3,2],[3,2],[0,-7]]){box(.3,2,.3,0x999999,x,-2.5,z,gearG);const w=mesh(new T.CylinderGeometry(.6,.6,.5,12),0x111111,x,-3.4,z,gearG);w.rotation.z=Math.PI/2}
+          const fire=mesh(new T.ConeGeometry(1.3,7,8),new T.MeshBasicMaterial({color:0xff6a00}),-7,-1.6,4,ext);fire.rotation.x=Math.PI/2;
+          box(4,1,.3,0x20242c,0,-1,-2,pit);box(4,.15,.4,0x444a55,0,1.5,-2.2,pit);
+          for(const x of [-1.9,0,1.9])box(.1,2.6,.1,0x333844,x,.3,-2.2,pit);
+          const ACT=[['gear','ШАССИ'],['flaps','ЗАКРЫЛКИ'],['up','ГАЗ +'],['down','ГАЗ −'],['ext','ПОЖАР'],['start','ЗАПУСК'],['brake','ТОРМОЗ'],['view','ВИД']];
+          const keys=ACT.map(([id,n],i)=>{
+            const c=document.createElement('canvas');c.width=256;c.height=128;
+            const g=c.getContext('2d');g.fillStyle=i==4?'#b91c1c':'#1d4ed8';g.fillRect(0,0,256,128);
+            g.fillStyle='#fff';g.font='bold 38px sans-serif';g.textAlign='center';g.fillText(n,128,78);
+            const k=mesh(new T.PlaneGeometry(.55,.26),new T.MeshBasicMaterial({map:new T.CanvasTexture(c)}),(i%4-1.5)*.62,-.65-(i>>2)*.31,-1.7,pit);
+            k.userData.id=id;return k});
+
+          /* ПОГОДА */
+          const N=2500,pg=new T.BufferGeometry(),pa=new Float32Array(N*3);
+          for(let i=0;i<N*3;i++)pa[i]=(R()-.5)*200;
+          pg.setAttribute('position',new T.BufferAttribute(pa,3));
+          const prec=new T.Points(pg,new T.PointsMaterial({size:.5,color:0xffffff}));prec.frustumCulled=false;scene.add(prec);
+          const torn=new T.Group();scene.add(torn);
+          for(let i=0;i<20;i++)mesh(new T.TorusGeometry(8+i*4,3+i*.4,6,18),new T.MeshLambertMaterial({color:0x666666,transparent:true,opacity:.6}),0,i*18,0,torn).rotation.x=Math.PI/2;
+          torn.position.set(130,0,900);
+
+          /* РЕЖИМЫ */
+          const WN={clear:'Ясно',fog:'Туман',rain:'Дождь',snow:'Снег',hail:'Град',storm:'Гроза',tornado:'Торнадо'};
+          const FN={none:'Нет',engine:'Отказ двигателя',fire:'Пожар',gear:'Шасси заклинило',all:'Всё сразу'};
+          const LV=[['clear','none',0,0],['clear','none',8,0],['fog','none',3,0],['rain','none',8,0],['snow','none',10,0],['clear','engine',0,0],['hail','none',12,0],['clear','gear',5,0],['rain','fire',8,0],['storm','none',16,1],['tornado','none',14,0],['storm','all',18,1]];
+          let cfg,S,level=-1,first=false,run=false,open=+(localStorage.open||1),look={y:0,p:0},joy={x:0,y:0};
+          const sel=(id,o)=>`<select id="${id}">`+Object.entries(o).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')+'</select>';
+          function menu(msg){
+            run=false;$('menu').style.display='block';$('hud').style.display=$('btns').style.display=$('joy').style.display='none';
+            $('menu').innerHTML=`<h2>✈ ПОСАДИ САМОЛЁТ</h2><p>${msg||'Любой ценой!'}</p><h3>Классика</h3>`+
+              LV.map((l,i)=>`<button ${i<open?'':'disabled'} onclick="go(${i})">${i+1}. ${WN[l[0]]}${l[1]!='none'?' ⚠':''}</button>`).join('')+
+              `<h3>Песочница</h3>Погода ${sel('w',WN)} Отказ ${sel('f',FN)}<br>Ветер ${sel('v',{0:'0',8:'8',16:'16',25:'25'})} Время ${sel('n',{0:'День',1:'Ночь'})}<br>Дистанция ${sel('d',{2000:'Близко',3000:'Средне',4200:'Далеко'})} Высота ${sel('a',{250:'250 м',450:'450 м',150:'150 м'})}<br><button onclick="custom()">▶ Лететь</button><button onclick="custom(1)">💾 Сохранить уровень</button>`;
+            const s=JSON.parse(localStorage.my||'null');if(s)for(const k in s)$(k).value=s[k];
+          }
+          window.custom=save=>{const o={};for(const k of ['w','f','v','n','d','a'])o[k]=$(k).value;
+            if(save){localStorage.my=JSON.stringify(o);alert('Сохранено');return}
+            level=-1;start(o.w,o.f,+o.v,+o.n,+o.d,+o.a)};
+          window.go=i=>{level=i;const l=LV[i];start(l[0],l[1],l[2],l[3],2400,250)};
+          function start(w,f,wind,night,dist,alt){
+            cfg={w,f,wind};
+            S={x:0,y:alt,z:dist,yaw:0,p:0,b:0,v:75,th:.55,gear:f=='gear'||f=='all',stuck:f=='gear'||f=='all',flaps:false,eng:true,fail:f=='engine'||f=='all',burn:f=='fire'||f=='all',hp:100,brake:false,land:false,t:0};
+            S.gear=false;
+            const sky=night?0x070d1c:w=='clear'?0x87c5f5:0x6b7785;
+            scene.background=new T.Color(sky);
+            scene.fog=new T.Fog(sky,w=='fog'?50:500,w=='fog'?650:w=='clear'?7000:2500);
+            hemi.intensity=night?.25:.8;sun.intensity=night?.1:w=='clear'?.9:.4;
+            prec.visible=['rain','snow','hail','storm'].includes(w);
+            prec.material.size=w=='hail'?1.1:w=='snow'?.7:.3;
+            prec.material.color.set(w=='rain'||w=='storm'?0x99bbee:0xffffff);
+            torn.visible=w=='tornado';
+            $('menu').style.display='none';$('hud').style.display='block';$('joy').style.display='block';
+            look={y:0,p:0};run=true;ui();
+          }
+          function ui(){
+            $('btns').style.display='block';
+            $('btns').innerHTML=(first?[['view','ВИД']]:ACT).map(([i,n])=>`<button onclick="act('${i}')">${n}</button>`).join('')+'<button onclick="menu()">☰</button>';
+            ext.visible=!first;pit.visible=first;
+          }
+          window.menu=menu;
+          window.act=id=>{if(!run)return;
+            if(id=='gear'&&!S.stuck)S.gear=!S.gear;
+            if(id=='flaps')S.flaps=!S.flaps;
+            if(id=='up')S.th=Math.min(1,S.th+.15);
+            if(id=='down')S.th=Math.max(0,S.th-.15);
+            if(id=='ext')S.burn=false;
+            if(id=='start'&&!S.eng&&R()<.35)S.eng=true,S.fail=false;
+            if(id=='brake')S.brake=!S.brake;
+            if(id=='view'){first=!first;look={y:0,p:0};ui()}
+          };
+
+          /* УПРАВЛЕНИЕ */
+          const jr=$('joy'),dot=$('dot');
+          jr.onpointerdown=e=>{jr.setPointerCapture(e.pointerId);jr.onpointermove(e,1)};
+          jr.onpointermove=(e,f)=>{if(!f&&!jr.hasPointerCapture(e.pointerId))return;
+            const r=jr.getBoundingClientRect(),c=v=>Math.max(-1,Math.min(1,v));
+            joy={x:c((e.clientX-r.left-65)/55),y:c((e.clientY-r.top-65)/55)};
+            dot.style.left=40+joy.x*40+'px';dot.style.top=40+joy.y*40+'px'};
+          jr.onpointerup=jr.onpointercancel=()=>{joy={x:0,y:0};dot.style.left=dot.style.top='40px'};
+          const el=ren.domElement,ray=new T.Raycaster();let drag;
+          el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,m:0}};
+          el.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.m+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;look.y-=dx*.006;look.p=Math.max(-1,Math.min(1,look.p+dy*.004))};
+          el.onpointerup=e=>{if(drag&&drag.m<12&&first){ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},cam);const h=ray.intersectObjects(keys)[0];if(h)act(h.object.userData.id)}drag=null};
+
+          /* ФИЗИКА */
+          function end(ok,why,stars){
+            run=false;
+            if(ok&&level>=0){open=Math.max(open,level+2);localStorage.open=open}
+            setTimeout(()=>menu(ok?'✅ Посадка! '+'★'.repeat(stars):'💥 '+why),900);
+          }
+          function step(dt){
+            S.t+=dt;
+            if(S.fail&&S.t>6)S.eng=false;
+            if(S.burn){S.hp-=dt*3;if(S.hp<=0)return end(0,'Самолёт сгорел')}
+            const air=!S.land,gust=cfg.wind*(Math.sin(S.t*1.3)+Math.sin(S.t*.37));
+            if(air){
+              S.p+=(-joy.y*.28-S.p)*dt*1.8;
+              S.b+=(joy.x*.65-S.b)*dt*2;
+              S.b+=gust*dt*.008*(cfg.w=='storm'?2:1);
+              if(cfg.w=='hail')S.p+=(R()-.5)*dt*.2;
+            }else{S.p*=1-dt*2;S.b=0}
+            const target=(S.eng?35+S.th*90:30)-(S.flaps?12:0)-(S.gear?5:0)-Math.sin(S.p)*(S.eng?60:100);
+            S.v+=((S.land?0:target)-S.v)*dt*(S.land?(S.brake?.5:.15)*(cfg.w=='snow'||cfg.w=='rain'?.6:1):.25);
+            S.yaw-=(air?Math.tan(S.b)*9.8/Math.max(S.v,30)*1.6:joy.x*.3)*dt;
+            const stall=S.flaps?42:55;
+            const vy=air?S.v*Math.sin(S.p)-Math.max(0,stall-S.v)*.8-(S.eng?0:3):0;
+            S.x+=(-Math.sin(S.yaw)*S.v*Math.cos(S.p)+(air?gust*.5:0))*dt;
+            S.z-=Math.cos(S.yaw)*S.v*Math.cos(S.p)*dt;
+            S.y+=vy*dt;
+            if(cfg.w=='tornado'){const dx=torn.position.x-S.x,dz=torn.position.z-S.z,d=Math.hypot(dx,dz);
+              if(d<350){const k=(1-d/350)*40*dt;S.x+=dx/d*k-dz/d*k;S.z+=dz/d*k+dx/d*k;S.b+=(R()-.5)*k*.2}
+              if(d<35)return end(0,'Затянуло в торнадо')}
+            const onRw=Math.abs(S.x)<31&&Math.abs(S.z)<600,gh=Math.max(H(S.x,S.z),-4),floor=gh+(S.gear?4:2.2);
+            if(air&&S.y<=floor){
+              S.y=floor;
+              if(!onRw)return end(0,gh<0?'Упали в воду':'Мимо полосы');
+              if(!S.gear&&!S.stuck)return end(0,'Забыли выпустить шасси');
+              const max=S.stuck?5:9;
+              if(-vy>max||Math.abs(S.b)>.25||S.p<-.15)return end(0,'Слишком жёсткое касание');
+              S.stars=-vy<3?3:-vy<6?2:1;S.land=true;S.th=0;
+            }
+            if(S.land){
+              if(!onRw)return end(0,'Выкатились с полосы');
+              if(S.v<8||(S.stuck&&S.v<20))return end(1,'',S.stars);
+            }
+          }
+          const clock=new T.Clock(),off=new T.Vector3();
+          function loop(){
+            requestAnimationFrame(loop);
+            const dt=Math.min(clock.getDelta(),.05);
+            if(!S)return;
+            if(run)step(dt);
+            plane.position.set(S.x,S.y,S.z);plane.rotation.set(S.p,S.yaw,-S.b);
+            gearG.visible=S.gear;fire.visible=S.burn;fire.scale.y=.7+R()*.6;
+            if(first){
+              plane.updateMatrixWorld();
+              cam.position.copy(plane.localToWorld(off.set(0,0,0)));
+              cam.quaternion.copy(plane.quaternion);cam.rotateY(look.y);cam.rotateX(-look.p-.12);
+            }else{
+              const a=S.yaw+look.y,p=.22+look.p;
+              cam.position.set(S.x+Math.sin(a)*45*Math.cos(p),Math.max(S.y+Math.sin(p)*45,2),S.z+Math.cos(a)*45*Math.cos(p));
+              cam.lookAt(S.x,S.y,S.z);
+            }
+            prec.position.copy(cam.position);
+            const fall=cfg.w=='snow'?12:cfg.w=='hail'?90:120;
+            for(let i=1;i<N*3;i+=3){pa[i]-=fall*dt;if(pa[i]<-100)pa[i]+=200}
+            pg.attributes.position.needsUpdate=true;
+            torn.rotation.y+=dt*4;
+            if(cfg.w=='storm')hemi.intensity=R()<.006?3:hemi.intensity*.85+.05;
+            $('hud').textContent=`Высота ${Math.max(0,S.y-4)|0} м\nСкорость ${S.v*3.6|0} км/ч\nГаз ${S.th*100|0}%\nДо торца ${Math.max(0,S.z-600)|0} м\nКурс вбок ${S.x|0} м\nШасси ${S.gear?'✔':'✘'} Закрылки ${S.flaps?'✔':'✘'}\n${S.eng?'':'⚠ ДВИГАТЕЛЬ\n'}${S.burn?'🔥 ПОЖАР '+(S.hp|0)+'%':''}`;
+            ren.render(scene,cam);
+          }
+          onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+          menu();loop();
+          </script></body></html>
+          EOF
+
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
         with:
-          name: Airplane-Landing-3D
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+          name: PosadiSamolet-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
